@@ -184,7 +184,14 @@ table.lista th.orden.act{color:var(--azul)}
 select.u{border:1px solid #CBD5E1;border-radius:5px;padding:3px 6px}
 
 /* ---------- Avance por regional (solo administrador) ---------- */
-#tablaReg{margin-top:16px}
+.kpiReg{background:var(--panel);border:1px solid var(--linea);border-radius:8px;padding:10px 16px;flex:1 1 170px;min-width:170px}
+.kpiReg .t{font-size:13px;font-weight:700;color:var(--azul)}
+.kpiReg .n{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.15}
+.kpiReg .d{font-size:12px;color:var(--suave);font-variant-numeric:tabular-nums}
+.kpiReg.tot{background:#E7ECF1}
+.kpiReg.sin .t{color:#B42318}
+.notaReg{margin:10px 20px 40px;font-size:12px;color:var(--suave)}
+#pvResumen .panelU{max-height:none}
 #tablaReg .panelU h4{background:#17395a}
 #tablaReg tr.reg td.base{cursor:pointer;user-select:none}
 #tablaReg tr.reg td.base .fl{display:inline-block;width:12px;color:var(--azul2);font-size:10px}
@@ -295,6 +302,8 @@ body[data-modo="visor"] .soloAdmin{display:none !important}
   </div>
   <nav>
     <button id="tabTablero" class="on" onclick="verVista('tablero')">Tablero</button>
+    <button id="tabRegionales" class="soloAdmin" onclick="verVista('regionales')">Regionales</button>
+    <button id="tabPorvencer" onclick="verVista('porvencer')">Por vencer 1 mes</button>
     <button id="tabParametros" class="soloAdmin" onclick="verVista('parametros')">Parámetros</button>
     <button id="tabCursos" class="soloAdmin" onclick="verVista('cursos')">Cursos</button>
     <button id="tabExcepciones" class="soloAdmin" onclick="verVista('excepciones')">Excepciones</button>
@@ -348,7 +357,6 @@ body[data-modo="visor"] .soloAdmin{display:none !important}
     <p class="detalle">Cada carga guarda un corte con su fecha. Se cuentan colaboradores únicos con al menos un curso vencido.</p>
   </div>
   <div id="kpis" class="kpis" style="display:none"></div>
-  <div id="tablaReg" class="paneles soloAdmin" style="display:none"></div>
   <div id="tabla" class="paneles" style="display:none"></div>
 
   <div id="tendencia" class="tend" style="display:none">
@@ -360,6 +368,32 @@ body[data-modo="visor"] .soloAdmin{display:none !important}
     <div class="tend-leg" id="tendLeg"></div>
     <div class="tend-svg" id="tendSvg"></div>
     <div class="tend-pie" id="tendPie"></div>
+  </div>
+</section>
+
+<!-- ================= REGIONALES (solo administrador) ================= -->
+<section id="vistaRegionales" style="display:none">
+  <div id="kpisReg" class="kpis kpisReg"></div>
+  <div id="tablaReg" class="paneles"></div>
+  <div id="regVacio" class="vacio" style="display:none">Todavía no hay cortes cargados.</div>
+  <p class="notaReg">Cerrados por estación sin negativos: si una estación tiene más pendientes que su inicial, aporta 0. La agrupación se cambia en Parámetros.</p>
+</section>
+
+<!-- ================= POR VENCER 1 MES (consulta) ================= -->
+<section id="vistaPorvencer" style="display:none">
+  <div class="panel">
+    <h2 id="pvTitulo">Cursos que vencen el mes siguiente</h2>
+    <p class="ayuda" id="pvAyuda">Solo consulta: no entra en los KPIs, en el cumplimiento ni en la tendencia.</p>
+    <div class="campo" style="margin-bottom:12px;flex-wrap:wrap;gap:8px">
+      <select id="pvBase" onchange="pintarPorVencer()"><option value="">Todos los aeropuertos</option></select>
+      <select id="pvUnidad" onchange="pintarPorVencer()"><option value="">Todas las unidades</option></select>
+      <select id="pvCurso" onchange="pintarPorVencer()" style="max-width:340px"><option value="">Todos los cursos</option></select>
+      <input type="text" id="pvBusca" placeholder="Buscar nombre o cédula" oninput="pintarPorVencer()" style="min-width:220px">
+      <button class="btn sec" id="pvXlsx" onclick="exportarPorVencer()">Excel (.xlsx)</button>
+    </div>
+    <div id="pvResumen" class="paneles" style="margin:0 0 16px"></div>
+    <div class="scroll"><table class="lista" id="pvDetalle"></table></div>
+    <p class="ayuda" id="pvPie" style="margin:8px 0 0"></p>
   </div>
 </section>
 
@@ -382,7 +416,7 @@ body[data-modo="visor"] .soloAdmin{display:none !important}
   </div>
   <div class="panel">
     <h2>Regionales</h2>
-    <p class="ayuda">Cada estación pertenece a una regional. Con esto se arma el bloque «Avance por regional», que solo ve el administrador. Los cambios suben solos a la base.</p>
+    <p class="ayuda">Cada estación pertenece a una regional. Con esto se arma la pestaña «Regionales», que solo ve el administrador. Los cambios suben solos a la base.</p>
     <div class="campo" style="margin-bottom:12px">
       <select id="filtroRegParam" onchange="pintarRegionalesParam()">
         <option value="">Todas las regionales</option>
@@ -693,9 +727,9 @@ function unidadDe(cargo){
 const REGIONES = ["Norte","Centro","Sur","MDE"];
 const SIN_REG = "Sin regional";
 const REG_DEFECTO = {
-  CTG:"Norte", BAQ:"Norte", SMR:"Norte", RCH:"Norte", MTR:"Norte", ADZ:"Norte",
-  PEI:"Centro", AXM:"Centro", IBE:"Centro", CUC:"Centro", BGA:"Centro",
-  CLO:"Sur", PSO:"Sur", IPI:"Sur", NVA:"Sur", LET:"Sur", EYP:"Sur",
+  ADZ:"Norte", BAQ:"Norte", CTG:"Norte", RCH:"Norte", SMR:"Norte",
+  BGA:"Centro", CUC:"Centro", EYP:"Centro", IPI:"Centro", MTR:"Centro", PSO:"Centro",
+  AXM:"Sur", CLO:"Sur", IBE:"Sur", LET:"Sur", NVA:"Sur", PEI:"Sur",
   MDE:"MDE"
 };
 let _regAbiertas = new Set();
@@ -767,15 +801,41 @@ document.addEventListener("click", e=>{
   pintarRegional();
 });
 function pintarRegional(){
-  const cont = document.getElementById("tablaReg");
+  const cont = document.getElementById("tablaReg"), kp = document.getElementById("kpisReg"), vacio = document.getElementById("regVacio");
   if(!cont) return;
-  if(esVisor() || !ST.cortes.length){ cont.innerHTML = ""; cont.style.display = "none"; return; }
+  if(esVisor() || !ST.cortes.length){
+    cont.innerHTML = ""; kp.innerHTML = "";
+    vacio.style.display = (!esVisor() && !ST.cortes.length) ? "block" : "none";
+    return;
+  }
+  vacio.style.display = "none";
   const cli = document.getElementById("filtroCliente").value;
   const {inicial, resto} = cortesVisibles();
   const ultimo = resto.length ? resto[resto.length-1] : inicial;
-  const h = htmlRegional(inicial, ultimo, cli);
-  cont.innerHTML = h;
-  cont.style.display = h ? "flex" : "none";
+  // KPIs por regional: suman las unidades que se están midiendo
+  const acum = {};
+  unidadesVisibles().forEach(u=>{
+    datosRegionales(inicial, ultimo, u, cli).forEach(x=>{
+      const a = acum[x.r] = acum[x.r] || {ini:0, act:0, cerr:0, n:0};
+      a.ini += x.ini; a.act += x.act; a.cerr += x.cerr; a.n += x.est.length;
+    });
+  });
+  const tarjeta = (t, a, cls)=>{
+    const pct = a.ini ? Math.round(a.cerr/a.ini*100)+"%" : "—";
+    return '<div class="kpiReg'+(cls?" "+cls:"")+'"><div class="t">'+esc(t)+'</div><div class="n">'+pct+'</div>'
+         + '<div class="d">Inicial '+a.ini+' · Pendientes '+a.act+' · Cerrados '+a.cerr+'</div></div>';
+  };
+  const tot = {ini:0, act:0, cerr:0};
+  let k = "";
+  REGIONES.concat([SIN_REG]).forEach(r=>{
+    const a = acum[r];
+    if(!a || (r===SIN_REG && !a.n)) return;
+    tot.ini += a.ini; tot.act += a.act; tot.cerr += a.cerr;
+    k += tarjeta(r, a, r===SIN_REG ? "sin" : "");
+  });
+  k += tarjeta("Total", tot, "tot");
+  kp.innerHTML = k;
+  cont.innerHTML = htmlRegional(inicial, ultimo, cli);
 }
 /* Hoja de Excel por regional (solo se agrega en la exportación del administrador) */
 function hojaRegional(){
@@ -843,6 +903,127 @@ function cambiarRegion(sel){
 function restablecerRegiones(){
   if(!confirm("Las estaciones vuelven a la agrupación por defecto y se pierden los cambios que hiciste. ¿Continuar?")) return;
   ST.regiones = {}; guardar(); pintar();
+}
+
+/* ============================================================
+   POR VENCER 1 MES (consulta, ambos perfiles)
+   Solo cursos marcados como Aplica, con excepciones, estaciones
+   excluidas y cliente aplicados. No alimenta ningún indicador.
+============================================================ */
+function filasPorVencer(){
+  const px = ST.prox;
+  if(!px || !px.filas || !px.filas.length) return [];
+  const ex = new Set(ST.excluidas||[]);
+  const exc = setExcepciones(), excCur = cursosExcluidos();
+  const cli = document.getElementById("filtroCliente").value;
+  const us = new Set(unidadesVisibles());
+  const out = [];
+  px.filas.forEach(r=>{
+    const [b, ced, nom, cargo, iC, fv] = r;
+    if(ex.has(b)) return;
+    const c = ST.cursos[iC];
+    if(!c || !c.ap) return;
+    if(cli!=="__ALL__" && c.cli!==cli) return;
+    const k = claveCed(ced);
+    if(exc.has(k)) return;
+    const sc = excCur.get(k); if(sc && sc.has(iC)) return;
+    const u = unidadDe(cargo);
+    if(!us.has(u)) return;
+    out.push({b:b, ced:ced, nom:nom, cargo:cargo, u:u, curso:c.n, fv:fv});
+  });
+  return out;
+}
+function mesPorVencer(filas){
+  const n = {};
+  filas.forEach(x=>{ const m = String(x.fv||"").slice(0,7); if(m) n[m] = (n[m]||0)+1; });
+  const m = Object.keys(n).sort((a,b)=>n[b]-n[a])[0];
+  return m ? nombreMes(m) : "";
+}
+function llenarSelect(id, valores, todos, etiqueta){
+  const sel = document.getElementById(id), actual = sel.value;
+  sel.innerHTML = '<option value="">'+todos+'</option>' + valores.map(v=>'<option value="'+esc(v)+'">'+esc(etiqueta ? etiqueta(v) : v)+'</option>').join("");
+  if(valores.includes(actual)) sel.value = actual;
+}
+function filtrarPorVencer(todas){
+  const fb = document.getElementById("pvBase").value, fu = document.getElementById("pvUnidad").value,
+        fc = document.getElementById("pvCurso").value, q = normaliza(document.getElementById("pvBusca").value);
+  return todas.filter(x=> (!fb || x.b===fb) && (!fu || x.u===fu) && (!fc || x.curso===fc)
+    && (!q || normaliza(x.nom).includes(q) || String(x.ced).includes(q)));
+}
+function pintarPorVencer(){
+  const det = document.getElementById("pvDetalle");
+  if(!det) return;
+  const todas = filasPorVencer();
+  const mes = mesPorVencer(todas);
+  document.getElementById("pvTitulo").textContent = mes ? "Cursos que vencen en "+mes : "Cursos que vencen el mes siguiente";
+  document.getElementById("pvAyuda").textContent = "Solo consulta: no entra en los KPIs, en el cumplimiento ni en la tendencia."
+    + (ST.prox && ST.prox.f ? " Corte del "+fechaLarga(ST.prox.f)+"." : "") + " Solo cursos marcados como Aplica.";
+  llenarSelect("pvBase", [...new Set(todas.map(x=>x.b))].sort(), "Todos los aeropuertos");
+  llenarSelect("pvUnidad", unidadesVisibles(), "Todas las unidades", u=>UNI[u]);
+  llenarSelect("pvCurso", [...new Set(todas.map(x=>x.curso))].sort(), "Todos los cursos");
+  document.getElementById("pvXlsx").disabled = !todas.length;
+  if(!ST.prox){
+    document.getElementById("pvResumen").innerHTML = "";
+    det.innerHTML = '<tbody><tr><td>Todavía no hay datos. Esta consulta se llena con el próximo corte que se cargue.</td></tr></tbody>';
+    document.getElementById("pvPie").textContent = "";
+    return;
+  }
+  const filas = filtrarPorVencer(todas);
+  // Resumen: colaboradores únicos por aeropuerto y unidad
+  const us = unidadesVisibles().filter(u=> !document.getElementById("pvUnidad").value || u===document.getElementById("pvUnidad").value);
+  const cnt = {}, totU = {}, totAll = new Set();
+  filas.forEach(x=>{
+    const c = cnt[x.b] = cnt[x.b] || {all:new Set()};
+    (c[x.u] = c[x.u] || new Set()).add(x.ced); c.all.add(x.ced);
+    (totU[x.u] = totU[x.u] || new Set()).add(x.ced); totAll.add(x.b+"|"+x.ced);
+  });
+  const bases = Object.keys(cnt).sort((a,b)=> cnt[b].all.size - cnt[a].all.size || (a<b?-1:1));
+  let h = '<div class="panelU"><h4>Colaboradores con cursos por vencer'+(mes?" · "+esc(mes):"")+'</h4><table class="matriz"><thead><tr><th class="esq">Aeropuerto</th>'
+        + us.map(u=>'<th class="cum">'+UNI[u]+'</th>').join("") + '<th class="cum">Total</th></tr></thead><tbody>';
+  bases.forEach(b=>{
+    h += '<tr><td class="base">'+esc(b)+'</td>' + us.map(u=>'<td>'+((cnt[b][u]||new Set()).size)+'</td>').join("")
+       + '<td class="cerr">'+(us.reduce((s,u)=>s+((cnt[b][u]||new Set()).size),0))+'</td></tr>';
+  });
+  if(!bases.length) h += '<tr><td class="base" colspan="'+(us.length+2)+'">Sin resultados con estos filtros</td></tr>';
+  else h += '<tr class="total"><td class="base">Total</td>' + us.map(u=>'<td>'+bases.reduce((s,b)=>s+((cnt[b][u]||new Set()).size),0)+'</td>').join("")
+       + '<td class="cerr">'+bases.reduce((s,b)=>s+us.reduce((t,u)=>t+((cnt[b][u]||new Set()).size),0),0)+'</td></tr>';
+  document.getElementById("pvResumen").innerHTML = h+'</tbody></table></div>';
+  // Detalle
+  const orden = [...filas].sort((a,b)=> a.b<b.b?-1:a.b>b.b?1 : (a.nom<b.nom?-1:a.nom>b.nom?1 : (a.curso<b.curso?-1:1)));
+  const TOPE = 1500;
+  let d = '<thead><tr><th>Aeropuerto</th><th>Cédula</th><th>Nombre</th><th>Cargo</th><th>Unidad</th><th>Curso</th><th>Vence</th></tr></thead><tbody>';
+  orden.slice(0, TOPE).forEach(x=>{
+    d += '<tr><td>'+esc(x.b)+'</td><td>'+esc(x.ced)+'</td><td>'+esc(x.nom)+'</td><td>'+esc(x.cargo)+'</td><td>'+UNI[x.u]+'</td><td>'+esc(x.curso)+'</td><td>'+(x.fv?fechaCorta(x.fv):"")+'</td></tr>';
+  });
+  if(!orden.length) d += '<tr><td colspan="7">Sin resultados con estos filtros.</td></tr>';
+  det.innerHTML = d+'</tbody>';
+  const personas = new Set(orden.map(x=>x.b+"|"+x.ced)).size;
+  document.getElementById("pvPie").textContent = orden.length+" cursos · "+personas+" colaboradores"
+    + (orden.length>TOPE ? " · se muestran los primeros "+TOPE+"; el Excel trae todos" : "");
+}
+function exportarPorVencer(){
+  const filas = filtrarPorVencer(filasPorVencer());
+  const mes = mesPorVencer(filas);
+  const aoa = [["Cursos por vencer el mes siguiente"+(mes?" — "+mes:"")+" (solo consulta)"],
+               ["Corte: "+(ST.prox && ST.prox.f ? fechaLarga(ST.prox.f) : ""), "Generado: "+fechaLarga(hoyIso()), "Solo cursos marcados como Aplica"], [],
+               ["Aeropuerto","Cédula","Nombre","Cargo","Unidad","Curso","Vence"]];
+  [...filas].sort((a,b)=> a.b<b.b?-1:a.b>b.b?1 : (a.nom<b.nom?-1:1))
+    .forEach(x=> aoa.push([x.b, x.ced, x.nom, x.cargo, UNI[x.u], x.curso, x.fv]));
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  ws["!cols"] = [{wch:11},{wch:14},{wch:34},{wch:34},{wch:9},{wch:52},{wch:12}];
+  const res = {};
+  filas.forEach(x=>{ const r = res[x.b] = res[x.b] || {}; (r[x.u] = r[x.u] || new Set()).add(x.ced); });
+  const us = unidadesVisibles();
+  const aoa2 = [["Aeropuerto"].concat(us.map(u=>UNI[u])).concat(["Total"])];
+  Object.keys(res).sort().forEach(b=>{
+    const v = us.map(u=>(res[b][u]||new Set()).size);
+    aoa2.push([b].concat(v).concat([v.reduce((s,n)=>s+n,0)]));
+  });
+  const ws2 = XLSX.utils.aoa_to_sheet(aoa2);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws2, "Resumen");
+  XLSX.utils.book_append_sheet(wb, ws, "Detalle");
+  XLSX.writeFile(wb, "Por_vencer_1_mes_"+hoyIso()+".xlsx");
 }
 
 /* ============================================================
@@ -990,7 +1171,9 @@ function construirCorte(filas, fecha){
   const col = n => enc.indexOf(n);
   const colAlias = ns => { for(const n of ns){ const i = enc.indexOf(n); if(i>=0) return i; } return -1; };
   const iBase=col("BASE"), iCed=col("CEDULA"), iNom=col("NOMBRE"), iCargo=col("CARGO"),
-        iCli=col("CLIENTE"), iEc=colAlias(ALIAS_EC), iCurso=col("CURSO");
+        iCli=col("CLIENTE"), iEc=colAlias(ALIAS_EC), iCurso=col("CURSO"),
+        iFv=colAlias(["FECHA_VENC","FECHA VENC","FECHA_VENCIMIENTO","FECHA VENCIMIENTO"]);
+  const prox = [];                 // POR VENCER 1 MES: solo consulta, no entra en la medición
   if(iCargo<0){ avisar("El archivo no trae la columna CARGO, que es la que define Rampa o PAX.","err"); return; }
 
   const cargoDe = {};              // base|cedula -> cargo (el primero que aparece)
@@ -1007,8 +1190,21 @@ function construirCorte(filas, fecha){
     if(descartar.has(base)){ descartadas++; continue; }
     leidas++;
     const ec = normaliza(f[iEc]);
+    if(ec==="POR VENCER 1 MES"){   // consulta aparte; no toca conteos, KPIs ni tendencia
+      const cedP = String(f[iCed]==null?"":f[iCed]).trim();
+      if(cedP){
+        const ncP = iCurso>=0 ? normaliza(f[iCurso]) : "";
+        let cliP, dedP = false;
+        if(iCli>=0){ cliP = normaliza(f[iCli]); } else { cliP = clienteDeCurso(ncP); dedP = !!cliP; }
+        if(!cliP) cliP = "SIN CLIENTE";
+        const iC = indiceCurso(ncP || "SIN CURSO", cliP, dedP);
+        const fvP = iFv>=0 ? String(f[iFv]||"").trim().slice(0,10) : "";
+        prox.push([base, cedP, iNom>=0 ? String(f[iNom]||"").trim() : "", normaliza(f[iCargo]) || "SIN CARGO", iC, fvP]);
+      }
+      continue;
+    }
     const tipo = (ec==="VENCIDO") ? "v" : ((ec==="POR VENCER") ? "p" : null);
-    if(!tipo) continue;            // POR VENCER 1 MES y 2 MESES son de meses siguientes
+    if(!tipo) continue;            // POR VENCER 2 MESES y siguientes no se usan
     // La columna ESTADO no filtra: un colaborador en vacaciones sigue con el curso vencido.
     const ced = String(f[iCed]==null?"":f[iCed]).trim();
     if(!ced) continue;
@@ -1049,6 +1245,7 @@ function construirCorte(filas, fecha){
     }
   }
 
+  if(!ST.prox || !ST.prox.f || fecha >= ST.prox.f) ST.prox = {f:fecha, filas:prox};   // solo el corte más reciente
   const corte = {f:fecha, det:det, cong:null, hc:Object.keys(cargoDe).length, filas:tomadas};
   const idx = ST.cortes.findIndex(c=>c.f===fecha);
   if(idx>=0) ST.cortes[idx]=corte; else ST.cortes.push(corte);
@@ -1187,6 +1384,14 @@ function valor(corte, base, unidad, cliente){
 function totalUnidad(corte, unidad, cliente){
   let n=0; basesVisibles().forEach(base=>{ n += valor(corte,base,unidad,cliente); }); return n;
 }
+/* Cerrados de una unidad: suma por estación, sin negativos.
+   Si una estación tiene más pendientes que su inicial, aporta 0 (no resta al resto). */
+function cerrUnidad(c0, c1, unidad, cliente){
+  let n=0; basesVisibles().forEach(base=>{ n += Math.max(0, valor(c0,base,unidad,cliente) - valor(c1,base,unidad,cliente)); }); return n;
+}
+function cerrMedido(c0, c1, cliente){
+  return unidadesVisibles().reduce((s,u)=>s+cerrUnidad(c0,c1,u,cliente),0);
+}
 function totalGeneral(corte, cliente){
   return ["R","P","O"].reduce((s,u)=>s+totalUnidad(corte,u,cliente),0);
 }
@@ -1283,14 +1488,14 @@ function pintar(){
     + (nExc ? " · "+nExc+" excepciones" : "");
   etiquetaEstaciones();
   pintarCortes(); pintarParametros(); pintarRegionalesParam(); pintarCursos(); pintarExcepciones(); pintarUso();
-  pintarRegional();
+  pintarRegional(); pintarPorVencer();
   if(!hay) return;
 
   const cli = document.getElementById("filtroCliente").value;
   const {inicial, resto} = cortesVisibles();
   const ultimo = resto.length ? resto[resto.length-1] : inicial;
   const ini = totalMedido(inicial,cli), act = totalMedido(ultimo,cli);
-  const cerr = ini-act, pct = ini? Math.round(cerr/ini*100):0;
+  const cerr = cerrMedido(inicial, ultimo, cli), pct = ini? Math.round(cerr/ini*100):0;
 
   document.getElementById("kpis").innerHTML =
     kpi(ini, "Inicial "+fechaCorta(inicial.f)) +
@@ -1355,7 +1560,8 @@ function html(inicial, resto, ultimo, cli){
 function fila(base, etiqueta, u, inicial, ultimo, cli, clase){
   const esTot = base==="__TOT__";
   const v = c => esTot ? totalUnidad(c,u,cli) : valor(c,base,u,cli);
-  const ini = v(inicial), act = v(ultimo), cerr = ini-act;
+  const ini = v(inicial), act = v(ultimo);
+  const cerr = esTot ? cerrUnidad(inicial, ultimo, u, cli) : Math.max(0, ini-act);
   const cls = act<ini ? "baja" : (act===ini ? "igual" : "sube");
   let h = '<tr class="'+clase+'"><td class="base">'+etiqueta+'</td>';
   h += '<td class="inicial dato" data-base="'+base+'" data-u="'+u+'" data-f="'+inicial.f+'">'+ini+'</td>';
@@ -1433,7 +1639,7 @@ function datosTendencia(cli){
     cortes.forEach(c=>{
       if(String(c.f).slice(0,7)!==mes) return;
       const pend = totalUnidad(c, u, cli);
-      puntos.push({f:c.f, dia:fechaObj(c.f).getDate(), pend:pend, pct:Math.round((base-pend)/base*100)});
+      puntos.push({f:c.f, dia:fechaObj(c.f).getDate(), pend:pend, pct:Math.round(cerrUnidad(inicial, c, u, cli)/base*100)});
     });
     if(puntos.length) series.push({u:u, nombre:UNI[u], color:TEND_COL[u], base:base, puntos:puntos});
   });
@@ -2365,16 +2571,16 @@ function matrizExport(){
       .sort((x,y)=> y.ini-x.ini || (x.b<y.b?-1:1));
     if(!bases.length) return;
     filas.push({tipo:"sec", etiqueta:UNI[u]});
-    const armar = (etiqueta,tipo,fv)=>{
-      const ini = fv(inicial), serie = resto.map(fv), act = fv(ultimo);
-      filas.push({tipo:tipo, etiqueta:etiqueta, ini:ini, serie:serie, cerr:ini-act, pct: ini? (ini-act)/ini : null});
+    const armar = (etiqueta,tipo,fv,cerr)=>{
+      const ini = fv(inicial), serie = resto.map(fv);
+      filas.push({tipo:tipo, etiqueta:etiqueta, ini:ini, serie:serie, cerr:cerr, pct: ini? cerr/ini : null});
     };
-    bases.forEach(x=> armar(x.b,"dato", c=>valor(c,x.b,u,cli)));
-    armar("Total "+UNI[u],"total", c=>totalUnidad(c,u,cli));
+    bases.forEach(x=> armar(x.b,"dato", c=>valor(c,x.b,u,cli), Math.max(0, x.ini-x.act)));
+    armar("Total "+UNI[u],"total", c=>totalUnidad(c,u,cli), cerrUnidad(inicial, ultimo, u, cli));
   });
   const fv = c => unidades.reduce((s,u)=>s+totalUnidad(c,u,cli),0);
-  const ini = fv(inicial), act = fv(ultimo);
-  filas.push({tipo:"granTotal", etiqueta:"Total general", ini:ini, serie:resto.map(fv), cerr:ini-act, pct: ini? (ini-act)/ini : null});
+  const ini = fv(inicial), cerrG = cerrMedido(inicial, ultimo, cli);
+  filas.push({tipo:"granTotal", etiqueta:"Total general", ini:ini, serie:resto.map(fv), cerr:cerrG, pct: ini? cerrG/ini : null});
   return {enc:enc, filas:filas, inicial:inicial, resto:resto, cli:cli};
 }
 
@@ -2474,7 +2680,7 @@ function cerrarPuerta(){ document.getElementById("puerta").classList.remove("on"
 
 function aplicarModo(){
   document.body.dataset.modo = modoApp;
-  if(esVisor() && vistaActual !== "tablero") verVista("tablero");
+  if(esVisor() && !["tablero","porvencer"].includes(vistaActual)) verVista("tablero");
   if(typeof pintarRegional === "function") pintarRegional();
   ajustarKpis();
 }
@@ -2522,6 +2728,11 @@ async function traerDeLaBase(){
     }
     cortes.sort((a,b)=> a.f < b.f ? -1 : 1);
     base.cortes = cortes;
+    try{
+      const pxRef = fbDb.collection("config").doc("proximo");
+      const pxDoc = await pxRef.get();
+      if(pxDoc.exists){ const t = await leerTexto(pxRef, pxDoc.data()); if(t) base.prox = JSON.parse(t); }
+    }catch(e){ console.warn("No se pudo leer la consulta de por vencer", e); }
     if(!base.inicial || !cortes.some(c=>c.f === base.inicial)) base.inicial = cortes.length ? cortes[0].f : null;
     ST = base;
     invalidarBases(); invalidarConteos(); refrescarClientes();
@@ -2536,7 +2747,7 @@ async function traerDeLaBase(){
 
 /* ---------- guardado automatico ----------
    Todo cambio del administrador sube solo, y sube unicamente lo que cambio. */
-let _publicado = {cfg:null, cortes:{}};
+let _publicado = {cfg:null, cortes:{}, prox:null};
 let _timerPub = null, _publicando = false, _pendiente = false;
 
 function cfgTexto(){
@@ -2545,7 +2756,7 @@ function cfgTexto(){
     excluidas:ST.excluidas, excluirCarga:ST.excluirCarga, soloAplican:ST.soloAplican, regiones:ST.regiones});
 }
 function sellarPublicado(){
-  _publicado = {cfg: cfgTexto(), cortes: {}};
+  _publicado = {cfg: cfgTexto(), cortes: {}, prox: JSON.stringify(ST.prox || null)};
   ST.cortes.forEach(c=>{ _publicado.cortes[c.f] = JSON.stringify(c); });
 }
 function horaCorta(){
@@ -2587,6 +2798,12 @@ async function publicarEnBase(auto){
     if(cfg !== _publicado.cfg){
       await guardarTexto(fbDb.collection("config").doc("general"), cfg);
       _publicado.cfg = cfg; subidos++;
+    }
+    const px = JSON.stringify(ST.prox || null);
+    if(px !== _publicado.prox){
+      estadoNube("Guardando los cursos por vencer el mes siguiente...");
+      await guardarTexto(fbDb.collection("config").doc("proximo"), px);
+      _publicado.prox = px; subidos++;
     }
     for(const c of ST.cortes){
       const txt = JSON.stringify(c);
@@ -2657,7 +2874,7 @@ function iniciarNube(){
 ============================================================ */
 function verVista(v){
   vistaActual = v;
-  ["tablero","parametros","cursos","excepciones","datos"].forEach(x=>{
+  ["tablero","regionales","porvencer","parametros","cursos","excepciones","datos"].forEach(x=>{
     document.getElementById("vista"+x[0].toUpperCase()+x.slice(1)).style.display = (x===v)?"block":"none";
     document.getElementById("tab"+x[0].toUpperCase()+x.slice(1)).classList.toggle("on", x===v);
   });
