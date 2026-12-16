@@ -980,13 +980,14 @@ function pintarPorVencer(){
   const bases = Object.keys(cnt).sort((a,b)=> cnt[b].all.size - cnt[a].all.size || (a<b?-1:1));
   let h = '<div class="panelU"><h4>Colaboradores con cursos por vencer'+(mes?" · "+esc(mes):"")+'</h4><table class="matriz"><thead><tr><th class="esq">Aeropuerto</th>'
         + us.map(u=>'<th class="cum">'+UNI[u]+'</th>').join("") + '<th class="cum">Total</th></tr></thead><tbody>';
+  const celdaPV = (b, u, n, cls)=> '<td class="dato'+(cls?" "+cls:"")+'" data-pv="1" data-base="'+esc(b)+'" data-u="'+u+'">'+n+'</td>';
   bases.forEach(b=>{
-    h += '<tr><td class="base">'+esc(b)+'</td>' + us.map(u=>'<td>'+((cnt[b][u]||new Set()).size)+'</td>').join("")
-       + '<td class="cerr">'+(us.reduce((s,u)=>s+((cnt[b][u]||new Set()).size),0))+'</td></tr>';
+    h += '<tr><td class="base">'+esc(b)+'</td>' + us.map(u=>celdaPV(b, u, (cnt[b][u]||new Set()).size)).join("")
+       + celdaPV(b, "T", us.reduce((s,u)=>s+((cnt[b][u]||new Set()).size),0), "cerr") + '</tr>';
   });
   if(!bases.length) h += '<tr><td class="base" colspan="'+(us.length+2)+'">Sin resultados con estos filtros</td></tr>';
-  else h += '<tr class="total"><td class="base">Total</td>' + us.map(u=>'<td>'+bases.reduce((s,b)=>s+((cnt[b][u]||new Set()).size),0)+'</td>').join("")
-       + '<td class="cerr">'+bases.reduce((s,b)=>s+us.reduce((t,u)=>t+((cnt[b][u]||new Set()).size),0),0)+'</td></tr>';
+  else h += '<tr class="total"><td class="base">Total</td>' + us.map(u=>celdaPV("__TOT__", u, bases.reduce((s,b)=>s+((cnt[b][u]||new Set()).size),0))).join("")
+       + celdaPV("__TOT__", "T", bases.reduce((s,b)=>s+us.reduce((t,u)=>t+((cnt[b][u]||new Set()).size),0),0), "cerr") + '</tr>';
   document.getElementById("pvResumen").innerHTML = h+'</tbody></table></div>';
   // Detalle
   const orden = [...filas].sort((a,b)=> a.b<b.b?-1:a.b>b.b?1 : (a.nom<b.nom?-1:a.nom>b.nom?1 : (a.curso<b.curso?-1:1)));
@@ -1000,6 +1001,54 @@ function pintarPorVencer(){
   const personas = new Set(orden.map(x=>x.b+"|"+x.ced)).size;
   document.getElementById("pvPie").textContent = orden.length+" cursos · "+personas+" colaboradores"
     + (orden.length>TOPE ? " · se muestran los primeros "+TOPE+"; el Excel trae todos" : "");
+}
+/* Listado por colaborador de una cifra del resumen (respeta los filtros de la pestaña) */
+function listaPorVencer(base, u){
+  const us = new Set(unidadesVisibles());
+  const filas = filtrarPorVencer(filasPorVencer())
+    .filter(x=> (base==="__TOT__" || x.b===base) && (u==="T" ? us.has(x.u) : x.u===u));
+  const per = {};
+  filas.forEach(x=>{
+    const k = x.b+"|"+x.ced;
+    const p = per[k] = per[k] || {base:x.b, ced:x.ced, nom:x.nom, cargo:x.cargo, u:x.u, clis:new Set(), cur:new Set()};
+    p.cur.add(x.curso);
+    const c = (ST.cursos||[]).find(z=>z.n===x.curso); if(c && c.cli) p.clis.add(c.cli);
+  });
+  return Object.values(per).map(p=>({base:p.base, ced:p.ced, nom:p.nom, cargo:p.cargo, u:p.u,
+      cli:[...p.clis].join(", "), n:p.cur.size, cursos:[...p.cur].sort().join(" · ")}))
+    .sort((a,b)=> b.n-a.n || (a.nom<b.nom?-1:1));
+}
+function tituloPorVencer(base, u){
+  const un = u==="T" ? unidadesVisibles().map(x=>UNI[x]).join(" y ") : UNI[u];
+  return (base==="__TOT__" ? "Total" : base)+" · "+un;
+}
+function abrirDetallePV(base, u){
+  ocultarFlota();
+  const lista = listaPorVencer(base, u);
+  const mes = mesPorVencer(filasPorVencer());
+  const cli = document.getElementById("filtroCliente").value;
+  detalleActual = {lista:lista, base:base, u:u, f:(ST.prox && ST.prox.f) || hoyIso(), pv:(mes || "el mes siguiente")};
+  ordenDetalle = {col:null, dir:1};
+  document.getElementById("modalTitulo").textContent = tituloPorVencer(base, u);
+  document.getElementById("modalSub").textContent = lista.length+" colaboradores con cursos que vencen en "+(mes || "el mes siguiente")
+    + " (solo consulta)" + (cli!=="__ALL__" ? " · cliente "+cli : "");
+  document.getElementById("buscaPersona").value = "";
+  pintarDetalle();
+  document.getElementById("fondoModal").classList.add("on");
+}
+function contenidoFlotaPV(base, u){
+  const mes = mesPorVencer(filasPorVencer());
+  const titulo = tituloPorVencer(base, u)+" · vencen en "+(mes || "el mes siguiente");
+  const lista = listaPorVencer(base, u);
+  const cab = t => '<div class="cab">'+esc(titulo)+(t||"")+'</div>';
+  if(!lista.length) return cab()+'<div class="msg">Sin colaboradores con cursos por vencer.</div>';
+  let h = cab(' <span class="n">· '+lista.length+'</span>')+'<ul>';
+  lista.slice(0, TOPE_FLOTA).forEach(x=>{
+    h += '<li><span class="nom">'+esc(x.nom||x.ced)+'</span><span class="c">'+x.n+'</span></li>';
+  });
+  return h+'</ul><div class="pie">'
+     + (lista.length>TOPE_FLOTA ? "y "+(lista.length-TOPE_FLOTA)+" más · clic para ver el listado completo" : "Clic para ver el listado completo")
+     + '</div>';
 }
 function exportarPorVencer(){
   const filas = filtrarPorVencer(filasPorVencer());
@@ -1575,6 +1624,7 @@ function fila(base, etiqueta, u, inicial, ultimo, cli, clase){
 document.addEventListener("click", e=>{
   const td = e.target.closest("td.dato");
   if(!td) return;
+  if(td.dataset.pv){ abrirDetallePV(td.dataset.base, td.dataset.u); return; }
   abrirDetalle(td.dataset.base, td.dataset.u, td.dataset.f);
 });
 
@@ -1958,7 +2008,7 @@ function pintarDetalle(){
   filas = ordenarFilasDetalle(filas);
   detalleActual.vistaFilas = filas;        // lo que se ve es lo que se descarga
   const enc = COLS_DETALLE.map(c=>{
-    const rot = c.t || ("Cursos "+textoModos()+" que aplican");
+    const rot = c.t || (detalleActual.pv ? "Cursos que vencen en "+detalleActual.pv : ("Cursos "+textoModos()+" que aplican"));
     const act = ordenDetalle.col===c.k;
     const fl = act ? '<span class="fl">'+(ordenDetalle.dir>0?"▲":"▼")+'</span>' : "";
     return '<th class="orden'+(act?" act":"")+(c.num?" num":"")+'" onclick="ordenarDetalle(\''+c.k+'\')" title="Clic para ordenar">'+rot+fl+'</th>';
@@ -1979,6 +2029,15 @@ function exportarDetalle(){
   if(!detalleActual) return;
   const d = detalleActual;
   const filas = [["BASE","CEDULA","NOMBRE","CARGO","UNIDAD","CLIENTES","CURSOS_QUE_APLICAN","DETALLE_CURSOS","VISTA"]];
+  if(d.pv){
+    (d.vistaFilas && d.vistaFilas.length ? d.vistaFilas : d.lista)
+      .forEach(x=> filas.push([x.base,x.ced,x.nom,x.cargo,UNI[x.u],x.cli,x.n,x.cursos,"Por vencer 1 mes ("+d.pv+")"]));
+    const wbp = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wbp, XLSX.utils.aoa_to_sheet(filas), "Detalle");
+    const un = d.u==="T" ? "Total" : UNI[d.u];
+    XLSX.writeFile(wbp, "Detalle_POR_VENCER_1_MES_"+(d.base==="__TOT__"?"TOTAL":d.base)+"_"+un+"_"+d.f+".xlsx");
+    return;
+  }
   const vista = nombreModos();
   (d.vistaFilas && d.vistaFilas.length ? d.vistaFilas : d.lista)
     .forEach(x=> filas.push([x.base,x.ced,x.nom,x.cargo,UNI[d.u],x.cli,x.n,x.cursos,vista]));
@@ -2051,7 +2110,8 @@ if(hayMouse && flota){
     flotaTimer = setTimeout(()=>{
       if(flotaCelda!==td || !td.isConnected) return;
       const cli = document.getElementById("filtroCliente").value;
-      flota.innerHTML = contenidoFlota(td.dataset.base, td.dataset.u, td.dataset.f, cli);
+      flota.innerHTML = td.dataset.pv ? contenidoFlotaPV(td.dataset.base, td.dataset.u)
+                                      : contenidoFlota(td.dataset.base, td.dataset.u, td.dataset.f, cli);
       flota.style.display = "block";
       ubicarFlota(x, y);
     }, RETARDO_FLOTA);
