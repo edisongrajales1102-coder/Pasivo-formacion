@@ -183,6 +183,18 @@ table.lista th.orden.act{color:var(--azul)}
 .pill.edit{background:#FFF2CC;color:#7F6000}
 select.u{border:1px solid #CBD5E1;border-radius:5px;padding:3px 6px}
 
+/* ---------- Avance por regional (solo administrador) ---------- */
+#tablaReg{margin-top:16px}
+#tablaReg .panelU h4{background:#17395a}
+#tablaReg tr.reg td.base{cursor:pointer;user-select:none}
+#tablaReg tr.reg td.base .fl{display:inline-block;width:12px;color:var(--azul2);font-size:10px}
+#tablaReg tr.reg:hover td.base{background:#EEF4FA}
+#tablaReg tr.subReg td{font-size:12px;color:#4A5563}
+#tablaReg tr.subReg td.base{padding-left:26px;font-weight:400}
+#tablaReg tr.sinReg td.base{color:#B42318}
+.pill.reg{background:#DDEBF7;color:#1F4E79}
+.pill.sin{background:#FDE2E1;color:#B42318}
+
 /* ---------- Sesión y modo visor ---------- */
 body[data-modo="visor"] .soloAdmin{display:none !important}
 #sesion{display:none;align-items:center;gap:10px;margin-left:auto;color:#C9DDF0;font-size:13px}
@@ -336,6 +348,7 @@ body[data-modo="visor"] .soloAdmin{display:none !important}
     <p class="detalle">Cada carga guarda un corte con su fecha. Se cuentan colaboradores únicos con al menos un curso vencido.</p>
   </div>
   <div id="kpis" class="kpis" style="display:none"></div>
+  <div id="tablaReg" class="paneles soloAdmin" style="display:none"></div>
   <div id="tabla" class="paneles" style="display:none"></div>
 
   <div id="tendencia" class="tend" style="display:none">
@@ -366,6 +379,17 @@ body[data-modo="visor"] .soloAdmin{display:none !important}
       <button class="btn sec" onclick="restablecerMapa()">Restablecer sugeridos</button>
     </div>
     <div class="scroll"><table class="lista" id="tablaCargos"></table></div>
+  </div>
+  <div class="panel">
+    <h2>Regionales</h2>
+    <p class="ayuda">Cada estación pertenece a una regional. Con esto se arma el bloque «Avance por regional», que solo ve el administrador. Los cambios suben solos a la base.</p>
+    <div class="campo" style="margin-bottom:12px">
+      <select id="filtroRegParam" onchange="pintarRegionalesParam()">
+        <option value="">Todas las regionales</option>
+      </select>
+      <button class="btn sec" onclick="restablecerRegiones()">Restablecer agrupación</button>
+    </div>
+    <div class="scroll"><table class="lista" id="tablaRegiones"></table></div>
   </div>
 </section>
 
@@ -659,6 +683,166 @@ function clasSugerida(cargo){
 function unidadDe(cargo){
   const c = normaliza(cargo);
   return ST.mapa[c] || clasSugerida(c);
+}
+
+/* ============================================================
+   REGIONALES (solo administrador)
+   Agrupación por defecto; en ST.regiones quedan solo los cambios
+   que haga el administrador desde Parámetros.
+============================================================ */
+const REGIONES = ["Norte","Centro","Sur","MDE"];
+const SIN_REG = "Sin regional";
+const REG_DEFECTO = {
+  CTG:"Norte", BAQ:"Norte", SMR:"Norte", RCH:"Norte", MTR:"Norte", ADZ:"Norte",
+  PEI:"Centro", AXM:"Centro", IBE:"Centro", CUC:"Centro", BGA:"Centro",
+  CLO:"Sur", PSO:"Sur", IPI:"Sur", NVA:"Sur", LET:"Sur", EYP:"Sur",
+  MDE:"MDE"
+};
+let _regAbiertas = new Set();
+function regionDe(base){
+  const r = (ST.regiones||{})[base];
+  if(r && (REGIONES.includes(r) || r===SIN_REG)) return r;
+  return REG_DEFECTO[base] || SIN_REG;
+}
+/* Una fila por regional con sus estaciones. Los cerrados de cada estación
+   nunca restan: si una estación tiene más pendientes que su inicial, aporta 0. */
+function datosRegionales(inicial, ultimo, u, cli){
+  const grupos = {};
+  basesVisibles().forEach(b=>{
+    const ini = valor(inicial,b,u,cli), act = valor(ultimo,b,u,cli);
+    const r = regionDe(b);
+    (grupos[r] = grupos[r] || []).push({b:b, ini:ini, act:act, cerr:Math.max(0, ini-act)});
+  });
+  const orden = REGIONES.concat(grupos[SIN_REG] ? [SIN_REG] : []);
+  return orden.map(r=>{
+    const est = (grupos[r]||[]).sort((x,y)=> y.ini-x.ini || (x.b<y.b?-1:1));
+    const s = k => est.reduce((t,x)=>t+x[k],0);
+    return {r:r, est:est, ini:s("ini"), act:s("act"), cerr:s("cerr")};
+  });
+}
+function celdaPct(ini, cerr){
+  return '<td class="pct '+(ini? (cerr/ini>=0.98?"baja":(cerr/ini>=0.8?"igual":"")) :"")+'">'+(ini? Math.round(cerr/ini*100)+"%" : "—")+'</td>';
+}
+function htmlRegional(inicial, ultimo, cli){
+  let h = "";
+  unidadesVisibles().forEach(u=>{
+    const regs = datosRegionales(inicial, ultimo, u, cli);
+    if(!regs.some(x=>x.est.length)) return;
+    h += '<div class="panelU"><h4>'+UNI[u]+' · Avance por regional</h4><table class="matriz"><thead><tr>'
+       + '<th class="esq">Regional</th>'
+       + '<th class="ini">Inicial<span class="sub">'+fechaCorta(inicial.f)+'</span></th>'
+       + '<th class="act" title="'+fechaLarga(ultimo.f)+'">Día actual<span class="sub">'+fechaCorta(ultimo.f)+'</span></th>'
+       + '<th class="cum">Cerrados</th><th class="cum">Cumplimiento</th>'
+       + '</tr></thead><tbody>';
+    regs.forEach(x=>{
+      const clave = u+"|"+x.r, abierta = _regAbiertas.has(clave);
+      const cls = x.act<x.ini ? "baja" : (x.act===x.ini ? "igual" : "sube");
+      h += '<tr class="reg'+(x.r===SIN_REG?" sinReg":"")+'" data-reg="'+esc(clave)+'">'
+         + '<td class="base" title="Ver estaciones"><span class="fl">'+(abierta?"&#9660;":"&#9654;")+'</span>'+esc(x.r)+'</td>'
+         + '<td class="inicial">'+x.ini+'</td><td class="'+cls+'">'+x.act+'</td>'
+         + '<td class="cerr">'+x.cerr+'</td>'+celdaPct(x.ini, x.cerr)+'</tr>';
+      if(!abierta) return;
+      if(!x.est.length) h += '<tr class="subReg"><td class="base" colspan="5">Sin estaciones en esta regional</td></tr>';
+      x.est.forEach(e=>{
+        const c2 = e.act<e.ini ? "baja" : (e.act===e.ini ? "igual" : "sube");
+        h += '<tr class="subReg"><td class="base">'+esc(e.b)+'</td>'
+           + '<td class="inicial dato" data-base="'+esc(e.b)+'" data-u="'+u+'" data-f="'+inicial.f+'">'+e.ini+'</td>'
+           + '<td class="dato '+c2+'" data-base="'+esc(e.b)+'" data-u="'+u+'" data-f="'+ultimo.f+'">'+e.act+'</td>'
+           + '<td class="cerr">'+e.cerr+'</td>'+celdaPct(e.ini, e.cerr)+'</tr>';
+      });
+    });
+    const t = k => regs.reduce((s,x)=>s+x[k],0);
+    const ti = t("ini"), ta = t("act"), tc = t("cerr");
+    h += '<tr class="total"><td class="base">Total '+UNI[u]+'</td><td class="inicial">'+ti+'</td><td>'+ta+'</td>'
+       + '<td class="cerr">'+tc+'</td>'+celdaPct(ti, tc)+'</tr>';
+    h += '</tbody></table></div>';
+  });
+  return h;
+}
+document.addEventListener("click", e=>{
+  const tr = e.target.closest("#tablaReg tr.reg");
+  if(!tr || e.target.closest("td.dato")) return;
+  const k = tr.dataset.reg;
+  if(_regAbiertas.has(k)) _regAbiertas.delete(k); else _regAbiertas.add(k);
+  pintarRegional();
+});
+function pintarRegional(){
+  const cont = document.getElementById("tablaReg");
+  if(!cont) return;
+  if(esVisor() || !ST.cortes.length){ cont.innerHTML = ""; cont.style.display = "none"; return; }
+  const cli = document.getElementById("filtroCliente").value;
+  const {inicial, resto} = cortesVisibles();
+  const ultimo = resto.length ? resto[resto.length-1] : inicial;
+  const h = htmlRegional(inicial, ultimo, cli);
+  cont.innerHTML = h;
+  cont.style.display = h ? "flex" : "none";
+}
+/* Hoja de Excel por regional (solo se agrega en la exportación del administrador) */
+function hojaRegional(){
+  const cli = document.getElementById("filtroCliente").value;
+  const {inicial, resto} = cortesVisibles();
+  const ultimo = resto.length ? resto[resto.length-1] : inicial;
+  const aoa = [["Avance por regional — "+nombreModos().toUpperCase()],
+               ["Cliente: "+(cli==="__ALL__"?"Todos":cli), "Inicial: "+fechaLarga(inicial.f), "Día actual: "+fechaLarga(ultimo.f)],
+               ["Los cerrados de una estación nunca restan: si tiene más pendientes que su inicial, aporta 0."], [],
+               ["Regional / Estación","Inicial "+fechaCorta(inicial.f),"Día actual "+fechaCorta(ultimo.f),"Cerrados","Cumplimiento"]];
+  unidadesVisibles().forEach(u=>{
+    const regs = datosRegionales(inicial, ultimo, u, cli);
+    if(!regs.some(x=>x.est.length)) return;
+    aoa.push([UNI[u]]);
+    regs.forEach(x=>{
+      aoa.push([x.r, x.ini, x.act, x.cerr, x.ini ? x.cerr/x.ini : ""]);
+      x.est.forEach(e=> aoa.push(["    "+e.b, e.ini, e.act, e.cerr, e.ini ? e.cerr/e.ini : ""]));
+    });
+    const t = k => regs.reduce((s,x)=>s+x[k],0);
+    aoa.push(["Total "+UNI[u], t("ini"), t("act"), t("cerr"), t("ini") ? t("cerr")/t("ini") : ""]);
+    aoa.push([]);
+  });
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  ws["!cols"] = [{wch:24},{wch:12},{wch:14},{wch:10},{wch:13}];
+  return ws;
+}
+/* Editor de Parámetros */
+function estacionesParaRegion(){
+  const s = new Set(basesTodas());
+  Object.keys(REG_DEFECTO).forEach(b=>s.add(b));
+  Object.keys(ST.regiones||{}).forEach(b=>s.add(b));
+  return [...s].sort();
+}
+function pintarRegionalesParam(){
+  const tabla = document.getElementById("tablaRegiones");
+  if(!tabla) return;
+  const fs = document.getElementById("filtroRegParam");
+  if(fs.options.length <= 1){
+    REGIONES.concat([SIN_REG]).forEach(r=>{ const o = document.createElement("option"); o.value = r; o.textContent = r; fs.appendChild(o); });
+  }
+  const fr = fs.value;
+  const enDatos = new Set(basesTodas());
+  const filas = estacionesParaRegion().filter(b=> !fr || regionDe(b)===fr)
+    .sort((a,b)=> REGIONES.concat([SIN_REG]).indexOf(regionDe(a)) - REGIONES.concat([SIN_REG]).indexOf(regionDe(b)) || (a<b?-1:1));
+  let h = '<thead><tr><th>Estación</th><th>Regional</th><th>Origen</th><th>En los cortes</th></tr></thead><tbody>';
+  if(!filas.length) h += '<tr><td colspan="4">No hay estaciones en esta regional.</td></tr>';
+  filas.forEach(b=>{
+    const r = regionDe(b);
+    const propio = (ST.regiones||{})[b] !== undefined;
+    h += '<tr><td>'+esc(b)+'</td>'
+       + '<td><select class="u" data-base="'+esc(b)+'" onchange="cambiarRegion(this)">'
+       + REGIONES.concat([SIN_REG]).map(k=>'<option value="'+k+'"'+(r===k?" selected":"")+'>'+k+'</option>').join("")
+       + '</select></td>'
+       + '<td><span class="pill '+(r===SIN_REG?"sin":(propio?"edit":"reg"))+'">'+(r===SIN_REG?"Falta asignar":(propio?"Ajustado por ti":"Por defecto"))+'</span></td>'
+       + '<td>'+(enDatos.has(b)?"Sí":"No")+'</td></tr>';
+  });
+  tabla.innerHTML = h+'</tbody>';
+}
+function cambiarRegion(sel){
+  const b = sel.dataset.base, r = sel.value;
+  ST.regiones = Object.assign({}, ST.regiones||{});
+  if((REG_DEFECTO[b] || SIN_REG) === r) delete ST.regiones[b]; else ST.regiones[b] = r;
+  guardar(); pintar();
+}
+function restablecerRegiones(){
+  if(!confirm("Las estaciones vuelven a la agrupación por defecto y se pierden los cambios que hiciste. ¿Continuar?")) return;
+  ST.regiones = {}; guardar(); pintar();
 }
 
 /* ============================================================
@@ -1098,7 +1282,8 @@ function pintar(){
     nombreModos()+" · Midiendo "+nombresUnidades()
     + (nExc ? " · "+nExc+" excepciones" : "");
   etiquetaEstaciones();
-  pintarCortes(); pintarParametros(); pintarCursos(); pintarExcepciones(); pintarUso();
+  pintarCortes(); pintarParametros(); pintarRegionalesParam(); pintarCursos(); pintarExcepciones(); pintarUso();
+  pintarRegional();
   if(!hay) return;
 
   const cli = document.getElementById("filtroCliente").value;
@@ -2207,6 +2392,7 @@ function exportarXlsx(){
   ws["!cols"] = [{wch:26},{wch:12}].concat(m.resto.map(()=>({wch:7}))).concat([{wch:10},{wch:13}]);
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "Pasivo diario");
+  if(!esVisor()) XLSX.utils.book_append_sheet(wb, hojaRegional(), "Por regional");
   if(nExcepciones()){
     const e0 = ST.excepciones||{};
     const ex = [["CEDULA","NOMBRE","MOTIVO","ALCANCE","ORIGEN"]];
@@ -2289,6 +2475,7 @@ function cerrarPuerta(){ document.getElementById("puerta").classList.remove("on"
 function aplicarModo(){
   document.body.dataset.modo = modoApp;
   if(esVisor() && vistaActual !== "tablero") verVista("tablero");
+  if(typeof pintarRegional === "function") pintarRegional();
   ajustarKpis();
 }
 
@@ -2355,7 +2542,7 @@ let _timerPub = null, _publicando = false, _pendiente = false;
 function cfgTexto(){
   return JSON.stringify({personas:ST.personas, mapa:ST.mapa, cursos:ST.cursos, excepciones:ST.excepciones,
     unidades:ST.unidades, modos:ST.modos, inicial:ST.inicial, detN:ST.detN, meta:ST.meta, metaMes:ST.metaMes,
-    excluidas:ST.excluidas, excluirCarga:ST.excluirCarga, soloAplican:ST.soloAplican});
+    excluidas:ST.excluidas, excluirCarga:ST.excluirCarga, soloAplican:ST.soloAplican, regiones:ST.regiones});
 }
 function sellarPublicado(){
   _publicado = {cfg: cfgTexto(), cortes: {}};
