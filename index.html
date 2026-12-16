@@ -192,6 +192,8 @@ select.u{border:1px solid #CBD5E1;border-radius:5px;padding:3px 6px}
 .kpiReg.sin .t{color:#B42318}
 .notaReg{margin:10px 20px 40px;font-size:12px;color:var(--suave)}
 #pvResumen .panelU{max-height:none}
+input.horasIn{width:64px;text-align:right;border:1px solid #CBD5E1;border-radius:5px;padding:3px 6px;font:inherit}
+#pvResumen td.horas{font-weight:600;background:#F2F6FA}
 #tablaReg .panelU h4{background:#17395a}
 #tablaReg tr.reg td.base{cursor:pointer;user-select:none}
 #tablaReg tr.reg td.base .fl{display:inline-block;width:12px;color:var(--azul2);font-size:10px}
@@ -444,7 +446,11 @@ body[data-modo="visor"] .soloAdmin{display:none !important}
       <button class="btn sec" onclick="marcarCursos('lista')">Restablecer lista base</button>
       <button class="btn sec" onclick="marcarCursos('todos')">Todos aplican</button>
       <button class="btn sec" onclick="marcarCursos('ninguno')">Ninguno aplica</button>
+      <span class="sep"></span>
+      <button class="btn sec" onclick="elegirDuracion()">Cargar duración de cursos</button>
+      <input type="file" id="archivoDur" accept=".xlsx,.xls" style="display:none" onchange="procesarDuracion(this.files); this.value=''">
     </div>
+    <p class="ayuda" id="estadoDuracion"></p>
     <div class="campo" style="margin-bottom:12px">
       <label><input type="checkbox" id="soloAplican" onchange="cambiarSoloAplican()"> Guardar solo cursos que aplican (reduce el peso del corte, pero lo descartado no se recupera)</label>
     </div>
@@ -906,6 +912,86 @@ function restablecerRegiones(){
 }
 
 /* ============================================================
+   DURACIÓN DE CURSOS
+   Orden: ajuste manual > archivo de duración (versión RECURRENTE más
+   reciente) > columna HORAS del pasivo > sin dato.
+============================================================ */
+function numHoras(v){
+  const n = Number(String(v==null?"":v).trim().replace(",", "."));
+  return (isFinite(n) && n >= 0.01) ? Math.round(n*100)/100 : null;   // 1E-05 es relleno: sin dato
+}
+function fijarHorasCsv(i, v){
+  const c = ST.cursos[i]; if(!c) return;
+  const h = numHoras(v);
+  if(h!==null) c.h = h; else if(c.h===undefined) c.h = null;
+}
+function horasCurso(nombre){
+  const n = normaliza(nombre);
+  const man = (ST.horasMan||{})[n];
+  if(man!==undefined && man!==null) return {h:man, o:"m"};
+  const a = (ST.horas||{})[n.replace(/\s+/g," ")];   // tolera espacios dobles en el nombre
+  if(a!==undefined && a!==null) return {h:a, o:"a"};
+  const c = (ST.cursos||[]).find(z=>z.n===n);
+  if(c && c.h) return {h:c.h, o:"c"};
+  return {h:0, o:"s"};
+}
+const ORIGEN_HORAS = {m:"Ajustado por ti", a:"Archivo de duración", c:"CSV del pasivo", s:"Sin dato"};
+function fmtH(x){ return (Math.round((x||0)*100)/100).toLocaleString("es-CO", {maximumFractionDigits:2}); }
+
+function elegirDuracion(){ document.getElementById("archivoDur").click(); }
+async function procesarDuracion(files){
+  const f = files && files[0]; if(!f) return;
+  try{
+    const buf = await f.arrayBuffer();
+    const wb = XLSX.read(new Uint8Array(buf), {type:"array"});
+    let filas = null, iCur = -1, iHor = -1, iEnc = -1;
+    for(const nom of wb.SheetNames){
+      const t = XLSX.utils.sheet_to_json(wb.Sheets[nom], {header:1, raw:true, defval:""});
+      for(let i=0;i<Math.min(t.length,20);i++){
+        const h = t[i].map(normaliza);
+        if(h.includes("CURSO") && h.includes("HORAS")){ filas = t; iEnc = i; iCur = h.indexOf("CURSO"); iHor = h.indexOf("HORAS"); break; }
+      }
+      if(filas) break;
+    }
+    if(!filas){ avisar("No encontré las columnas Curso y Horas en el archivo de duración.","err"); return; }
+    const mejor = {};      // nombre base -> {h, anio}
+    let leidos = 0, rec = 0;
+    for(let i=iEnc+1;i<filas.length;i++){
+      const nombre = normaliza(filas[i][iCur]); if(!nombre) continue;
+      leidos++;
+      const m = nombre.match(/^(.*?)\s*-\s*RECURRENTE\b(.*)$/);
+      if(!m) continue;                        // solo la versión recurrente
+      const h = numHoras(filas[i][iHor]); if(h===null) continue;
+      const anio = Number(((m[2]||"").match(/20\d\d/)||["0"])[0]);
+      const base = m[1].replace(/\s+/g," ").trim();
+      rec++;
+      if(!mejor[base] || anio > mejor[base].anio) mejor[base] = {h:h, anio:anio};
+    }
+    ST.horas = {};
+    Object.keys(mejor).forEach(k=>{ ST.horas[k] = mejor[k].h; });
+    ST.horasArchivo = {nombre:f.name, fecha:hoyIso(), cursos:Object.keys(mejor).length};
+    const cruzan = (ST.cursos||[]).filter(c=> ST.horas[c.n]!==undefined).length;
+    guardar(); pintar();
+    avisar("Duración cargada: "+Object.keys(mejor).length+" cursos con versión recurrente ("+leidos+" filas leídas). "
+      + cruzan+" cursos del pasivo toman su duración del archivo; el resto usa la columna HORAS del pasivo.");
+  }catch(e){
+    avisar("No se pudo leer el archivo de duración: "+((e && e.message) || e)+". Si Excel lo abre bien, guárdalo de nuevo y vuelve a cargarlo.","err");
+  }
+}
+function cambiarHoras(inp){
+  const n = inp.dataset.nombre;
+  ST.horasMan = Object.assign({}, ST.horasMan||{});
+  const v = String(inp.value).trim();
+  if(v===""){ delete ST.horasMan[n]; }
+  else{
+    const h = Number(v.replace(",", "."));
+    if(!isFinite(h) || h<0){ avisar("Escribe un número de horas válido.","err"); pintarCursos(); return; }
+    ST.horasMan[n] = Math.round(h*100)/100;
+  }
+  guardar(); pintar();
+}
+
+/* ============================================================
    POR VENCER 1 MES (consulta, ambos perfiles)
    Solo cursos marcados como Aplica, con excepciones, estaciones
    excluidas y cliente aplicados. No alimenta ningún indicador.
@@ -929,7 +1015,8 @@ function filasPorVencer(){
     const sc = excCur.get(k); if(sc && sc.has(iC)) return;
     const u = unidadDe(cargo);
     if(!us.has(u)) return;
-    out.push({b:b, ced:ced, nom:nom, cargo:cargo, u:u, curso:c.n, fv:fv});
+    const hc = horasCurso(c.n);
+    out.push({b:b, ced:ced, nom:nom, cargo:cargo, u:u, curso:c.n, fv:fv, h:hc.h, ho:hc.o});
   });
   return out;
 }
@@ -971,7 +1058,8 @@ function pintarPorVencer(){
   const filas = filtrarPorVencer(todas);
   // Resumen: colaboradores únicos por aeropuerto y unidad
   const us = unidadesVisibles().filter(u=> !document.getElementById("pvUnidad").value || u===document.getElementById("pvUnidad").value);
-  const cnt = {}, totU = {}, totAll = new Set();
+  const cnt = {}, totU = {}, totAll = new Set(), hrs = {};
+  filas.forEach(x=>{ if(us.includes(x.u)) hrs[x.b] = (hrs[x.b]||0) + (x.h||0); });
   filas.forEach(x=>{
     const c = cnt[x.b] = cnt[x.b] || {all:new Set()};
     (c[x.u] = c[x.u] || new Set()).add(x.ced); c.all.add(x.ced);
@@ -979,27 +1067,31 @@ function pintarPorVencer(){
   });
   const bases = Object.keys(cnt).sort((a,b)=> cnt[b].all.size - cnt[a].all.size || (a<b?-1:1));
   let h = '<div class="panelU"><h4>Colaboradores con cursos por vencer'+(mes?" · "+esc(mes):"")+'</h4><table class="matriz"><thead><tr><th class="esq">Aeropuerto</th>'
-        + us.map(u=>'<th class="cum">'+UNI[u]+'</th>').join("") + '<th class="cum">Total</th></tr></thead><tbody>';
+        + us.map(u=>'<th class="cum">'+UNI[u]+'</th>').join("") + '<th class="cum">Total</th><th class="cum" title="Suma de las horas de los cursos por vencer">Horas</th></tr></thead><tbody>';
   const celdaPV = (b, u, n, cls)=> '<td class="dato'+(cls?" "+cls:"")+'" data-pv="1" data-base="'+esc(b)+'" data-u="'+u+'">'+n+'</td>';
   bases.forEach(b=>{
     h += '<tr><td class="base">'+esc(b)+'</td>' + us.map(u=>celdaPV(b, u, (cnt[b][u]||new Set()).size)).join("")
-       + celdaPV(b, "T", us.reduce((s,u)=>s+((cnt[b][u]||new Set()).size),0), "cerr") + '</tr>';
+       + celdaPV(b, "T", us.reduce((s,u)=>s+((cnt[b][u]||new Set()).size),0), "cerr") + '<td class="horas">'+fmtH(hrs[b])+'</td></tr>';
   });
-  if(!bases.length) h += '<tr><td class="base" colspan="'+(us.length+2)+'">Sin resultados con estos filtros</td></tr>';
+  if(!bases.length) h += '<tr><td class="base" colspan="'+(us.length+3)+'">Sin resultados con estos filtros</td></tr>';
   else h += '<tr class="total"><td class="base">Total</td>' + us.map(u=>celdaPV("__TOT__", u, bases.reduce((s,b)=>s+((cnt[b][u]||new Set()).size),0))).join("")
-       + celdaPV("__TOT__", "T", bases.reduce((s,b)=>s+us.reduce((t,u)=>t+((cnt[b][u]||new Set()).size),0),0), "cerr") + '</tr>';
+       + celdaPV("__TOT__", "T", bases.reduce((s,b)=>s+us.reduce((t,u)=>t+((cnt[b][u]||new Set()).size),0),0), "cerr")
+       + '<td class="horas">'+fmtH(bases.reduce((s,b)=>s+(hrs[b]||0),0))+'</td></tr>';
   document.getElementById("pvResumen").innerHTML = h+'</tbody></table></div>';
   // Detalle
   const orden = [...filas].sort((a,b)=> a.b<b.b?-1:a.b>b.b?1 : (a.nom<b.nom?-1:a.nom>b.nom?1 : (a.curso<b.curso?-1:1)));
   const TOPE = 1500;
-  let d = '<thead><tr><th>Aeropuerto</th><th>Cédula</th><th>Nombre</th><th>Cargo</th><th>Unidad</th><th>Curso</th><th>Vence</th></tr></thead><tbody>';
+  let d = '<thead><tr><th>Aeropuerto</th><th>Cédula</th><th>Nombre</th><th>Cargo</th><th>Unidad</th><th>Curso</th><th class="num">Horas</th><th>Vence</th></tr></thead><tbody>';
   orden.slice(0, TOPE).forEach(x=>{
-    d += '<tr><td>'+esc(x.b)+'</td><td>'+esc(x.ced)+'</td><td>'+esc(x.nom)+'</td><td>'+esc(x.cargo)+'</td><td>'+UNI[x.u]+'</td><td>'+esc(x.curso)+'</td><td>'+(x.fv?fechaCorta(x.fv):"")+'</td></tr>';
+    d += '<tr><td>'+esc(x.b)+'</td><td>'+esc(x.ced)+'</td><td>'+esc(x.nom)+'</td><td>'+esc(x.cargo)+'</td><td>'+UNI[x.u]+'</td><td>'+esc(x.curso)+'</td>'
+       + '<td class="num"'+(x.ho==="s"?' title="Sin dato de duración"':'')+'>'+(x.ho==="s"?"—":fmtH(x.h))+'</td><td>'+(x.fv?fechaCorta(x.fv):"")+'</td></tr>';
   });
-  if(!orden.length) d += '<tr><td colspan="7">Sin resultados con estos filtros.</td></tr>';
+  if(!orden.length) d += '<tr><td colspan="8">Sin resultados con estos filtros.</td></tr>';
   det.innerHTML = d+'</tbody>';
   const personas = new Set(orden.map(x=>x.b+"|"+x.ced)).size;
-  document.getElementById("pvPie").textContent = orden.length+" cursos · "+personas+" colaboradores"
+  const totH = orden.reduce((s2,x)=>s2+(x.h||0),0), sinD = orden.filter(x=>x.ho==="s").length;
+  document.getElementById("pvPie").textContent = orden.length+" cursos · "+personas+" colaboradores · "+fmtH(totH)+" horas"
+    + (sinD ? " · "+sinD+" cursos sin dato de duración (suman 0)" : "")
     + (orden.length>TOPE ? " · se muestran los primeros "+TOPE+"; el Excel trae todos" : "");
 }
 /* Listado por colaborador de una cifra del resumen (respeta los filtros de la pestaña) */
@@ -1010,12 +1102,15 @@ function listaPorVencer(base, u){
   const per = {};
   filas.forEach(x=>{
     const k = x.b+"|"+x.ced;
-    const p = per[k] = per[k] || {base:x.b, ced:x.ced, nom:x.nom, cargo:x.cargo, u:x.u, clis:new Set(), cur:new Set()};
-    p.cur.add(x.curso);
+    const p = per[k] = per[k] || {base:x.b, ced:x.ced, nom:x.nom, cargo:x.cargo, u:x.u, clis:new Set(), cur:new Set(), hs:0, sd:0, txt:[]};
+    if(!p.cur.has(x.curso)){
+      p.cur.add(x.curso); p.hs += (x.h||0); if(x.ho==="s") p.sd++;
+      p.txt.push(x.curso+" ("+(x.ho==="s" ? "sin dato" : fmtH(x.h)+" h")+")");
+    }
     const c = (ST.cursos||[]).find(z=>z.n===x.curso); if(c && c.cli) p.clis.add(c.cli);
   });
   return Object.values(per).map(p=>({base:p.base, ced:p.ced, nom:p.nom, cargo:p.cargo, u:p.u,
-      cli:[...p.clis].join(", "), n:p.cur.size, cursos:[...p.cur].sort().join(" · ")}))
+      cli:[...p.clis].join(", "), n:p.cur.size, hs:Math.round(p.hs*100)/100, sd:p.sd, cursos:p.txt.sort().join(" · ")}))
     .sort((a,b)=> b.n-a.n || (a.nom<b.nom?-1:1));
 }
 function tituloPorVencer(base, u){
@@ -1030,21 +1125,24 @@ function abrirDetallePV(base, u){
   detalleActual = {lista:lista, base:base, u:u, f:(ST.prox && ST.prox.f) || hoyIso(), pv:(mes || "el mes siguiente")};
   ordenDetalle = {col:null, dir:1};
   document.getElementById("modalTitulo").textContent = tituloPorVencer(base, u);
+  const totHs = lista.reduce((s,x)=>s+x.hs,0), conSd = lista.filter(x=>x.sd).length;
   document.getElementById("modalSub").textContent = lista.length+" colaboradores con cursos que vencen en "+(mes || "el mes siguiente")
-    + " (solo consulta)" + (cli!=="__ALL__" ? " · cliente "+cli : "");
+    + " · "+fmtH(totHs)+" horas (solo consulta)" + (cli!=="__ALL__" ? " · cliente "+cli : "")
+    + (conSd ? " · * "+conSd+" con algún curso sin dato de duración" : "");
   document.getElementById("buscaPersona").value = "";
   pintarDetalle();
   document.getElementById("fondoModal").classList.add("on");
 }
 function contenidoFlotaPV(base, u){
   const mes = mesPorVencer(filasPorVencer());
-  const titulo = tituloPorVencer(base, u)+" · vencen en "+(mes || "el mes siguiente");
+  const titulo = tituloPorVencer(base, u)+" · vencen en "+(mes || "el mes siguiente")
+    + " · "+fmtH(listaPorVencer(base, u).reduce((s,x)=>s+x.hs,0))+" h";
   const lista = listaPorVencer(base, u);
   const cab = t => '<div class="cab">'+esc(titulo)+(t||"")+'</div>';
   if(!lista.length) return cab()+'<div class="msg">Sin colaboradores con cursos por vencer.</div>';
   let h = cab(' <span class="n">· '+lista.length+'</span>')+'<ul>';
   lista.slice(0, TOPE_FLOTA).forEach(x=>{
-    h += '<li><span class="nom">'+esc(x.nom||x.ced)+'</span><span class="c">'+x.n+'</span></li>';
+    h += '<li><span class="nom">'+esc(x.nom||x.ced)+'</span><span class="c">'+x.n+' · '+fmtH(x.hs)+' h</span></li>';
   });
   return h+'</ul><div class="pie">'
      + (lista.length>TOPE_FLOTA ? "y "+(lista.length-TOPE_FLOTA)+" más · clic para ver el listado completo" : "Clic para ver el listado completo")
@@ -1055,18 +1153,18 @@ function exportarPorVencer(){
   const mes = mesPorVencer(filas);
   const aoa = [["Cursos por vencer el mes siguiente"+(mes?" — "+mes:"")+" (solo consulta)"],
                ["Corte: "+(ST.prox && ST.prox.f ? fechaLarga(ST.prox.f) : ""), "Generado: "+fechaLarga(hoyIso()), "Solo cursos marcados como Aplica"], [],
-               ["Aeropuerto","Cédula","Nombre","Cargo","Unidad","Curso","Vence"]];
+               ["Aeropuerto","Cédula","Nombre","Cargo","Unidad","Curso","Horas","Origen de las horas","Vence"]];
   [...filas].sort((a,b)=> a.b<b.b?-1:a.b>b.b?1 : (a.nom<b.nom?-1:1))
-    .forEach(x=> aoa.push([x.b, x.ced, x.nom, x.cargo, UNI[x.u], x.curso, x.fv]));
+    .forEach(x=> aoa.push([x.b, x.ced, x.nom, x.cargo, UNI[x.u], x.curso, x.ho==="s" ? "" : x.h, ORIGEN_HORAS[x.ho], x.fv]));
   const ws = XLSX.utils.aoa_to_sheet(aoa);
-  ws["!cols"] = [{wch:11},{wch:14},{wch:34},{wch:34},{wch:9},{wch:52},{wch:12}];
-  const res = {};
-  filas.forEach(x=>{ const r = res[x.b] = res[x.b] || {}; (r[x.u] = r[x.u] || new Set()).add(x.ced); });
+  ws["!cols"] = [{wch:11},{wch:14},{wch:34},{wch:34},{wch:9},{wch:52},{wch:8},{wch:20},{wch:12}];
+  const res = {}, rh = {};
+  filas.forEach(x=>{ const r = res[x.b] = res[x.b] || {}; (r[x.u] = r[x.u] || new Set()).add(x.ced); rh[x.b] = (rh[x.b]||0) + (x.h||0); });
   const us = unidadesVisibles();
-  const aoa2 = [["Aeropuerto"].concat(us.map(u=>UNI[u])).concat(["Total"])];
+  const aoa2 = [["Aeropuerto"].concat(us.map(u=>UNI[u])).concat(["Total","Horas"])];
   Object.keys(res).sort().forEach(b=>{
     const v = us.map(u=>(res[b][u]||new Set()).size);
-    aoa2.push([b].concat(v).concat([v.reduce((s,n)=>s+n,0)]));
+    aoa2.push([b].concat(v).concat([v.reduce((s,n)=>s+n,0), Math.round(rh[b]*100)/100]));
   });
   const ws2 = XLSX.utils.aoa_to_sheet(aoa2);
   const wb = XLSX.utils.book_new();
@@ -1221,7 +1319,8 @@ function construirCorte(filas, fecha){
   const colAlias = ns => { for(const n of ns){ const i = enc.indexOf(n); if(i>=0) return i; } return -1; };
   const iBase=col("BASE"), iCed=col("CEDULA"), iNom=col("NOMBRE"), iCargo=col("CARGO"),
         iCli=col("CLIENTE"), iEc=colAlias(ALIAS_EC), iCurso=col("CURSO"),
-        iFv=colAlias(["FECHA_VENC","FECHA VENC","FECHA_VENCIMIENTO","FECHA VENCIMIENTO"]);
+        iFv=colAlias(["FECHA_VENC","FECHA VENC","FECHA_VENCIMIENTO","FECHA VENCIMIENTO"]),
+        iHr=colAlias(["HORAS","DURACION","INTENSIDAD HORARIA"]);
   const prox = [];                 // POR VENCER 1 MES: solo consulta, no entra en la medición
   if(iCargo<0){ avisar("El archivo no trae la columna CARGO, que es la que define Rampa o PAX.","err"); return; }
 
@@ -1247,6 +1346,7 @@ function construirCorte(filas, fecha){
         if(iCli>=0){ cliP = normaliza(f[iCli]); } else { cliP = clienteDeCurso(ncP); dedP = !!cliP; }
         if(!cliP) cliP = "SIN CLIENTE";
         const iC = indiceCurso(ncP || "SIN CURSO", cliP, dedP);
+        if(iHr>=0) fijarHorasCsv(iC, f[iHr]);
         const fvP = iFv>=0 ? String(f[iFv]||"").trim().slice(0,10) : "";
         prox.push([base, cedP, iNom>=0 ? String(f[iNom]||"").trim() : "", normaliza(f[iCargo]) || "SIN CARGO", iC, fvP]);
       }
@@ -1264,6 +1364,7 @@ function construirCorte(filas, fecha){
     else { cli = clienteDeCurso(nombreCurso); ded = !!cli; }
     if(!cli) cli = "SIN CLIENTE";
     const idxCurso = indiceCurso(nombreCurso || "SIN CURSO", cli, ded);
+    if(iHr>=0) fijarHorasCsv(idxCurso, f[iHr]);
     cursosArch.add(idxCurso); if(ded) cursosDed.add(idxCurso);
     if(soloAplican && !ST.cursos[idxCurso].ap){ fueraLista++; continue; }
 
@@ -1978,6 +2079,16 @@ const COLS_DETALLE = [
   {k:"n",     t:"Cursos",  num:true},
   {k:"cursos",t:null,      num:false}    // el rótulo depende de la vista activa
 ];
+const COLS_DETALLE_PV = [
+  {k:"base",  t:"Base",    num:false},
+  {k:"ced",   t:"Cédula", num:true},
+  {k:"nom",   t:"Nombre",  num:false},
+  {k:"cargo", t:"Cargo",   num:false},
+  {k:"n",     t:"Cursos",  num:true},
+  {k:"hs",    t:"Total horas", num:true},
+  {k:"cursos",t:null,      num:false}
+];
+function colsDetalle(){ return (detalleActual && detalleActual.pv) ? COLS_DETALLE_PV : COLS_DETALLE; }
 function ordenarDetalle(col){
   if(ordenDetalle.col===col) ordenDetalle.dir = -ordenDetalle.dir;
   else ordenDetalle = {col:col, dir:1};
@@ -1987,7 +2098,7 @@ function ordenarDetalle(col){
 function ordenarFilasDetalle(filas){
   const o = ordenDetalle;
   if(!o.col) return filas;
-  const def = COLS_DETALLE.find(c=>c.k===o.col);
+  const def = colsDetalle().find(c=>c.k===o.col);
   const esNum = !!(def && def.num);
   return filas.slice().sort((a,b)=>{
     let x = a[o.col], y = b[o.col];
@@ -2007,7 +2118,7 @@ function pintarDetalle(){
   let filas = detalleActual.lista.filter(x=> !q || normaliza(x.ced+" "+x.nom+" "+x.cargo+" "+x.cursos).includes(q));
   filas = ordenarFilasDetalle(filas);
   detalleActual.vistaFilas = filas;        // lo que se ve es lo que se descarga
-  const enc = COLS_DETALLE.map(c=>{
+  const enc = colsDetalle().map(c=>{
     const rot = c.t || (detalleActual.pv ? "Cursos que vencen en "+detalleActual.pv : ("Cursos "+textoModos()+" que aplican"));
     const act = ordenDetalle.col===c.k;
     const fl = act ? '<span class="fl">'+(ordenDetalle.dir>0?"▲":"▼")+'</span>' : "";
@@ -2015,6 +2126,11 @@ function pintarDetalle(){
   }).join("");
   let h = '<table class="lista"><thead><tr>'+enc+'</tr></thead><tbody>';
   filas.slice(0,600).forEach(x=>{
+    if(detalleActual.pv){
+      h += '<tr><td>'+x.base+'</td><td>'+x.ced+'</td><td>'+esc(x.nom)+'</td><td>'+esc(x.cargo)+'</td><td class="num">'+x.n+'</td>'
+         + '<td class="num"'+(x.sd?' title="'+x.sd+' curso(s) sin dato de duración"':'')+'>'+fmtH(x.hs)+(x.sd?" *":"")+'</td><td>'+esc(x.cursos)+'</td></tr>';
+      return;
+    }
     h += '<tr><td>'+x.base+'</td><td>'+x.ced+'</td><td>'+esc(x.nom)+'</td><td>'+esc(x.cargo)+'</td><td class="num">'+x.n+'</td><td>'+esc(x.cursos)+'</td></tr>';
   });
   h += '</tbody></table>';
@@ -2030,8 +2146,9 @@ function exportarDetalle(){
   const d = detalleActual;
   const filas = [["BASE","CEDULA","NOMBRE","CARGO","UNIDAD","CLIENTES","CURSOS_QUE_APLICAN","DETALLE_CURSOS","VISTA"]];
   if(d.pv){
+    filas[0] = ["BASE","CEDULA","NOMBRE","CARGO","UNIDAD","CLIENTES","CURSOS","TOTAL_HORAS","CURSOS_SIN_DATO_DE_HORAS","DETALLE_CURSOS","VISTA"];
     (d.vistaFilas && d.vistaFilas.length ? d.vistaFilas : d.lista)
-      .forEach(x=> filas.push([x.base,x.ced,x.nom,x.cargo,UNI[x.u],x.cli,x.n,x.cursos,"Por vencer 1 mes ("+d.pv+")"]));
+      .forEach(x=> filas.push([x.base,x.ced,x.nom,x.cargo,UNI[x.u],x.cli,x.n,x.hs,x.sd,x.cursos,"Por vencer 1 mes ("+d.pv+")"]));
     const wbp = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wbp, XLSX.utils.aoa_to_sheet(filas), "Detalle");
     const un = d.u==="T" ? "Total" : UNI[d.u];
@@ -2347,8 +2464,12 @@ function pintarCursos(){
     : "Carga un corte para ver los cursos del archivo.";
   document.getElementById("soloAplican").checked = !!ST.soloAplican;
 
-  let h = '<thead><tr><th>Curso</th><th>Cliente</th><th class="num">Pendientes (último corte)</th><th>Estado</th><th>Origen</th></tr></thead><tbody>';
-  if(!idx.length) h += '<tr><td colspan="5">Ningún curso coincide con el filtro.</td></tr>';
+  const ha = ST.horasArchivo;
+  document.getElementById("estadoDuracion").textContent = ha
+    ? "Duración: «"+ha.nombre+"», cargado el "+fechaLarga(ha.fecha)+" ("+ha.cursos+" cursos en versión recurrente). Si un curso no está en el archivo se usa la columna HORAS del pasivo. Para corregir uno, escribe sus horas; deja la casilla vacía para volver al valor automático."
+    : "Duración: todavía no se ha cargado el archivo de duración; se usa la columna HORAS del pasivo.";
+  let h = '<thead><tr><th>Curso</th><th>Cliente</th><th class="num">Pendientes (último corte)</th><th>Estado</th><th>Origen</th><th class="num">Horas</th><th>Origen de las horas</th></tr></thead><tbody>';
+  if(!idx.length) h += '<tr><td colspan="7">Ningún curso coincide con el filtro.</td></tr>';
   idx.forEach(i=>{
     const c = cursos[i];
     const enLista = CURSOS_BASE.has(c.n);
@@ -2360,7 +2481,11 @@ function pintarCursos(){
          '<td><select class="u" data-curso="'+i+'" onchange="cambiarCurso(this)">'+
          '<option value="1"'+(c.ap?" selected":"")+'>Aplica</option>'+
          '<option value="0"'+(c.ap?"":" selected")+'>No aplica</option></select></td>'+
-         '<td><span class="pill '+(propio?"edit":(c.ap?"P":"O"))+'">'+(propio?"Ajustado por ti":(enLista?"Lista base":"Fuera de la lista"))+'</span></td></tr>';
+         '<td><span class="pill '+(propio?"edit":(c.ap?"P":"O"))+'">'+(propio?"Ajustado por ti":(enLista?"Lista base":"Fuera de la lista"))+'</span></td>'+
+         (()=>{ const hc2 = horasCurso(c.n);
+           return '<td class="num"><input type="text" inputmode="decimal" class="horasIn" data-nombre="'+esc(c.n)+'" value="'+(hc2.o==="s"?"":String(hc2.h).replace(".",","))+'" placeholder="—" onchange="cambiarHoras(this)"></td>'
+                + '<td><span class="pill '+(hc2.o==="m"?"edit":(hc2.o==="a"?"P":(hc2.o==="c"?"R":"sin")))+'">'+ORIGEN_HORAS[hc2.o]+'</span></td>'; })()+
+         '</tr>';
   });
   document.getElementById("tablaCursos").innerHTML = h+'</tbody>';
 }
@@ -2813,7 +2938,8 @@ let _timerPub = null, _publicando = false, _pendiente = false;
 function cfgTexto(){
   return JSON.stringify({personas:ST.personas, mapa:ST.mapa, cursos:ST.cursos, excepciones:ST.excepciones,
     unidades:ST.unidades, modos:ST.modos, inicial:ST.inicial, detN:ST.detN, meta:ST.meta, metaMes:ST.metaMes,
-    excluidas:ST.excluidas, excluirCarga:ST.excluirCarga, soloAplican:ST.soloAplican, regiones:ST.regiones});
+    excluidas:ST.excluidas, excluirCarga:ST.excluirCarga, soloAplican:ST.soloAplican, regiones:ST.regiones,
+    horas:ST.horas, horasMan:ST.horasMan, horasArchivo:ST.horasArchivo});
 }
 function sellarPublicado(){
   _publicado = {cfg: cfgTexto(), cortes: {}, prox: JSON.stringify(ST.prox || null)};
