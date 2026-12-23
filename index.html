@@ -189,6 +189,10 @@ select.u{border:1px solid #CBD5E1;border-radius:5px;padding:3px 6px}
 .kpiReg .n{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.15}
 .kpiReg .d{font-size:12px;color:var(--suave);font-variant-numeric:tabular-nums}
 .kpiReg.tot{background:#E7ECF1}
+td.pct.lleno,table.matriz tr.total td.pct.lleno{background:#00B050;color:#fff}
+.kpi.m-lleno,.kpiReg.m-lleno{background:#00B050;border-color:#00B050}
+.kpi.m-lleno .n,.kpi.m-lleno .l,.kpiReg.m-lleno .t,.kpiReg.m-lleno .n,.kpiReg.m-lleno .d{color:#fff}
+.kpiReg.tot.m-lleno{border-color:#7A8A9A}
 table.matriz tr.total td.pct.sube{background:var(--rojo)}
 table.matriz tr.total td.pct.igual{background:var(--amarillo)}
 table.matriz tr.total td.pct.baja{background:var(--verde)}
@@ -1760,6 +1764,7 @@ function metaDelDia(){
 /* rojo debajo de la meta, amarillo igual, verde por encima (en % entero) */
 function claseMeta(ini, cerr){
   if(!ini) return "";
+  if(cerr >= ini) return "lleno";                    // 100% real: cero pendientes
   const pct = Math.round(cerr/ini*100), m = metaDelDia();
   return pct < m ? "sube" : (pct === m ? "igual" : "baja");
 }
@@ -2850,7 +2855,7 @@ function exportarColores(){
     });
     h += '<td style="'+base+bd+'text-align:center;font-weight:bold">'+f.cerr+'</td>';
     const cm = f.pct==null ? "" : claseMeta(f.ini, f.cerr);
-    const colPct = cm==="sube" ? "background:#FFC7CE;color:#1B2430;" : cm==="igual" ? "background:#FFEB9C;color:#1B2430;" : cm==="baja" ? "background:#C6EFCE;color:#1B2430;" : "";
+    const colPct = cm==="sube" ? "background:#FFC7CE;color:#1B2430;" : cm==="igual" ? "background:#FFEB9C;color:#1B2430;" : cm==="baja" ? "background:#C6EFCE;color:#1B2430;" : cm==="lleno" ? "background:#00B050;color:#FFFFFF;" : "";
     h += '<td style="'+base+colPct+bd+'text-align:center;font-weight:bold">'+(f.pct==null?"—":Math.round(f.pct*100)+"%")+'</td></tr>';
   });
   h += '</table>';
