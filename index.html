@@ -189,6 +189,13 @@ select.u{border:1px solid #CBD5E1;border-radius:5px;padding:3px 6px}
 .kpiReg .n{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.15}
 .kpiReg .d{font-size:12px;color:var(--suave);font-variant-numeric:tabular-nums}
 .kpiReg.tot{background:#E7ECF1}
+table.matriz tr.total td.pct.sube{background:var(--rojo)}
+table.matriz tr.total td.pct.igual{background:var(--amarillo)}
+table.matriz tr.total td.pct.baja{background:var(--verde)}
+.kpi.m-sube,.kpiReg.m-sube{background:var(--rojo)}
+.kpi.m-igual,.kpiReg.m-igual{background:var(--amarillo)}
+.kpi.m-baja,.kpiReg.m-baja{background:var(--verde)}
+.kpiReg.tot.m-sube,.kpiReg.tot.m-igual,.kpiReg.tot.m-baja{border-width:2px;border-color:#7A8A9A}
 .kpiReg.sin .t{color:#B42318}
 .notaReg{margin:10px 20px 40px;font-size:12px;color:var(--suave)}
 #pvResumen .panelU{max-height:none}
@@ -761,7 +768,7 @@ function datosRegionales(inicial, ultimo, u, cli){
   });
 }
 function celdaPct(ini, cerr){
-  return '<td class="pct '+(ini? (cerr/ini>=0.98?"baja":(cerr/ini>=0.8?"igual":"")) :"")+'">'+(ini? Math.round(cerr/ini*100)+"%" : "—")+'</td>';
+  return '<td class="pct '+claseMeta(ini, cerr)+'">'+(ini? Math.round(cerr/ini*100)+"%" : "—")+'</td>';
 }
 function htmlRegional(inicial, ultimo, cli){
   let h = "";
@@ -828,8 +835,10 @@ function pintarRegional(){
   });
   const tarjeta = (t, a, cls)=>{
     const pct = a.ini ? Math.round(a.cerr/a.ini*100)+"%" : "—";
-    return '<div class="kpiReg'+(cls?" "+cls:"")+'"><div class="t">'+esc(t)+'</div><div class="n">'+pct+'</div>'
-         + '<div class="d">Inicial '+a.ini+' · Pendientes '+a.act+' · Cerrados '+a.cerr+'</div></div>';
+    const cm = claseMeta(a.ini, a.cerr);
+    return '<div class="kpiReg'+(cls?" "+cls:"")+(cm?" m-"+cm:"")+'"><div class="t">'+esc(t)+'</div><div class="n">'+pct+'</div>'
+         + '<div class="d">Inicial '+a.ini+' · Pendientes '+a.act+' · Cerrados '+a.cerr+'</div>'
+         + '<div class="d">Meta del día '+metaDelDia()+'%</div></div>';
   };
   const tot = {ini:0, act:0, cerr:0};
   let k = "";
@@ -1651,7 +1660,7 @@ function pintar(){
     kpi(ini, "Inicial "+fechaCorta(inicial.f)) +
     kpi(act, "Pendientes al "+fechaCorta(ultimo.f)) +
     kpi(cerr, "Cerrados") +
-    kpi(pct+"%", "Cumplimiento", true) +
+    kpiMeta(pct+"%", "Cumplimiento · meta del día "+metaDelDia()+"%", claseMeta(ini, cerr)) +
     kpi(ST.cortes.length, "Cortes cargados");
 
   document.getElementById("tabla").innerHTML = html(inicial, resto, ultimo, cli);
@@ -1680,6 +1689,7 @@ function ajustarKpis(){
 let _kpiTimer = null;
 window.addEventListener("resize", ()=>{ clearTimeout(_kpiTimer); _kpiTimer = setTimeout(()=>{ ajustarKpis(); pintarTendencia(); }, 150); });
 function kpi(n,l,ok){ return '<div class="kpi'+(ok?" ok":"")+'"><div class="n">'+n+'</div><div class="l">'+l+'</div></div>'; }
+function kpiMeta(n,l,cls){ return '<div class="kpi'+(cls?" m-"+cls:"")+'"><div class="n">'+n+'</div><div class="l">'+l+'</div></div>'; }
 
 /* Un panel por unidad medida, en fila. Solo dos columnas de datos:
    el corte Inicial y el último corte cargado (el día actual). */
@@ -1717,7 +1727,7 @@ function fila(base, etiqueta, u, inicial, ultimo, cli, clase){
   h += '<td class="inicial dato" data-base="'+base+'" data-u="'+u+'" data-f="'+inicial.f+'">'+ini+'</td>';
   h += '<td class="dato '+cls+'" data-base="'+base+'" data-u="'+u+'" data-f="'+ultimo.f+'">'+act+'</td>';
   h += '<td class="cerr">'+cerr+'</td>';
-  h += '<td class="pct '+(ini? (cerr/ini>=0.98?"baja":(cerr/ini>=0.8?"igual":"")) :"")+'">'+(ini? Math.round(cerr/ini*100)+"%" : "—")+'</td>';
+  h += '<td class="pct '+claseMeta(ini, cerr)+'">'+(ini? Math.round(cerr/ini*100)+"%" : "—")+'</td>';
   return h+'</tr>';
 }
 
@@ -1738,6 +1748,22 @@ const TEND_COL = {R:"#1A6FB5", P:"#C2690A", O:"#7A4FA3"};
 const TEND = {L:42, R:30, T:22, B:30, H:300, MIN:400};
 let _tendDatos = null, _tendMes = null;
 
+/* Meta del día: el punto de la rampa (línea punteada de la tendencia) en la fecha
+   del último corte visible. Contra ella se colorea la columna Cumplimiento. */
+function metaDelDia(){
+  if(!ST.cortes.length) return metaValor();
+  const {inicial, resto} = cortesVisibles();
+  const ult = resto.length ? resto[resto.length-1] : inicial;
+  const f = String(ult.f), mes = f.slice(0,7), dia = Number(f.slice(8,10));
+  return Math.round(dia / diasDelMes(mes) * metaValor());
+}
+/* rojo debajo de la meta, amarillo igual, verde por encima (en % entero) */
+function claseMeta(ini, cerr){
+  if(!ini) return "";
+  const pct = Math.round(cerr/ini*100), m = metaDelDia();
+  return pct < m ? "sube" : (pct === m ? "igual" : "baja");
+}
+
 /* Punto de llegada de la rampa: lo que deberia estar cerrado el ultimo dia del mes */
 function metaValor(){
   const m = Number(ST.metaMes);
@@ -1751,7 +1777,7 @@ function cambiarMeta(){
   el.value = v;
   ST.metaMes = v;
   guardar();
-  pintarTendencia();
+  pintar();          // la meta del día también colorea la columna Cumplimiento
 }
 /* ---- mes que se esta mirando ---- */
 function mesesConCortes(){
@@ -2823,7 +2849,9 @@ function exportarColores(){
       prev = n;
     });
     h += '<td style="'+base+bd+'text-align:center;font-weight:bold">'+f.cerr+'</td>';
-    h += '<td style="'+base+bd+'text-align:center;font-weight:bold">'+(f.pct==null?"—":Math.round(f.pct*100)+"%")+'</td></tr>';
+    const cm = f.pct==null ? "" : claseMeta(f.ini, f.cerr);
+    const colPct = cm==="sube" ? "background:#FFC7CE;color:#1B2430;" : cm==="igual" ? "background:#FFEB9C;color:#1B2430;" : cm==="baja" ? "background:#C6EFCE;color:#1B2430;" : "";
+    h += '<td style="'+base+colPct+bd+'text-align:center;font-weight:bold">'+(f.pct==null?"—":Math.round(f.pct*100)+"%")+'</td></tr>';
   });
   h += '</table>';
   const blob = new Blob(["\ufeff"+h], {type:"application/vnd.ms-excel;charset=utf-8"});
